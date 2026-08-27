@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Spelling">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Spelling Practice</title>
+<style>
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:#f7f8fc;color:#172033;margin:0}
+.wrap{max-width:760px;margin:auto;padding:18px}
+.card{background:#fff;border:1px solid #e4e7ec;border-radius:20px;padding:20px;margin-bottom:14px}
+h1{margin:.2rem 0}.small{color:#667085;font-size:14px;line-height:1.4}
+textarea,input,select,button{width:100%;font-size:17px;border-radius:12px;padding:13px;box-sizing:border-box}
+textarea,input,select{border:1px solid #cfd4dc;background:#fff}
+textarea{min-height:180px}
+button{border:0;font-weight:700;background:#e9ecf2;margin-top:8px}
+.primary{background:#4f46e5;color:#fff}.good{background:#15803d;color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.hidden{display:none!important}
+@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.status{font-weight:700;margin-top:10px}.ok{color:#15803d}.bad{color:#b42318}
+.note{background:#f8fafc;border-radius:12px;padding:12px;margin-top:12px}
+#answer{font-size:23px;text-align:center;font-weight:700}
+#answer:focus{outline:3px solid rgba(79,70,229,.22);border-color:#4f46e5}
+</style>
+</head>
+<body>
+<div class="wrap">
+<section id="setup" class="card">
+<h1>✏️ Spelling Practice</h1>
+<p class="small">Type, paste, upload, or share this week's spelling words.</p>
+
+<label><strong>Upload list</strong></label>
+<input id="file" type="file" accept=".txt,.csv,text/plain,text/csv">
+<p class="small">TXT: one word per line. CSV: first non-empty column is used.</p>
+
+<label><strong>This week's words</strong></label>
+<textarea id="words" placeholder="because&#10;friend&#10;beautiful"></textarea>
+<p id="count" class="small">0 words</p>
+
+<div class="grid">
+<div>
+<label><strong>Voice</strong></label>
+<select id="voice"><option value="">Automatic clear English voice</option></select>
+</div>
+<div>
+<label><strong>Speed</strong></label>
+<select id="rate">
+<option value=".62">Extra slow</option>
+<option value=".72" selected>Clear & slow</option>
+<option value=".82">Normal</option>
+</select>
+</div>
+</div>
+
+<button id="testVoice">🔊 Test Voice</button>
+
+<div class="grid">
+<div>
+<label><strong>Mode</strong></label>
+<select id="mode"><option value="practice">Practice</option><option value="test">Test</option></select>
+</div>
+<div>
+<label><strong>Order</strong></label>
+<select id="order"><option value="shuffle">Shuffle</option><option value="listed">Listed order</option></select>
+</div>
+</div>
+
+<div class="grid">
+<button id="save">Save List</button>
+<button id="start" class="primary">Start Practice</button>
+</div>
+
+<div class="note">
+<strong>Use on another device</strong>
+<button id="share">🔗 Share This Week's List</button>
+<p id="shareMsg" class="small"></p>
+</div>
+<p id="setupMsg" class="status"></p>
+</section>
+
+<section id="practice" class="card hidden">
+<p><strong id="counter"></strong></p>
+<button id="hear">🔊 Hear Word</button>
+<button id="hearPrompt">🗣 Hear Again</button>
+<input id="answer" placeholder="Type the word" autocapitalize="none" spellcheck="false" enterkeyhint="done" autofocus>
+<div class="grid">
+<button id="mic">🎤 Voice Spell</button>
+<button id="check" class="primary">Check</button>
+</div>
+<p id="micHelp" class="small">Typing is always available. If Voice Spell works in your browser, say the letters slowly.</p>
+<button id="skip">Skip</button>
+<button id="restart" style="margin-top:10px">↩️ Start From Beginning</button>
+<p id="feedback" class="status"></p>
+<button id="next" class="good hidden">Next Word →</button>
+</section>
+
+<section id="results" class="card hidden">
+<h2>🎉 Finished!</h2>
+<p id="score"></p>
+<p id="missed"></p>
+<button id="retry" class="primary hidden">Practice Missed Words</button>
+<button id="again">Practice Full List Again</button>
+<button id="edit">Edit Word List</button>
+</section>
+</div>
+
+<script>
+const $=x=>document.getElementById(x);
+let session=[],original=[],i=0,correct=0,missed=[],waiting=false,voices=[];
+
+function words(){return [...new Set($("words").value.split(/\n|,/).map(x=>x.trim()).filter(Boolean))]}
+function updateCount(){let n=words().length;$("count").textContent=n+" word"+(n===1?"":"s")}
+$("words").addEventListener("input",updateCount);
+
+function focusAnswer(){
+  setTimeout(()=>{
+    try{
+      $("answer").focus({preventScroll:true});
+      const len=$("answer").value.length;
+      $("answer").setSelectionRange(len,len);
+    }catch(e){
+      try{$("answer").focus()}catch(_){}
+    }
+  },80);
+}
+
+function save(){
+ let w=words();
+ localStorage.setItem("spellingV5",JSON.stringify(w));
+ localStorage.setItem("voiceV5",$("voice").value);
+ localStorage.setItem("rateV5",$("rate").value);
+ $("setupMsg").textContent=w.length?"Saved "+w.length+" words.":"Enter at least one word.";
+ $("setupMsg").className="status "+(w.length?"ok":"bad");
+}
+
+function loadVoices(){
+ if(!("speechSynthesis" in window))return;
+ voices=speechSynthesis.getVoices().filter(v=>/^en[-_]/i.test(v.lang));
+ let s=$("voice"),current=s.value||localStorage.getItem("voiceV5")||"";
+ s.innerHTML='<option value="">Automatic clear English voice</option>';
+ voices.forEach(v=>{let o=document.createElement("option");o.value=v.name;o.textContent=v.name+" ("+v.lang+")";s.appendChild(o)});
+ if([...s.options].some(o=>o.value===current))s.value=current;
+}
+if("speechSynthesis" in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
+
+function pickVoice(){
+ let named=voices.find(v=>v.name===$("voice").value);if(named)return named;
+ for(let p of ["Samantha","Ava","Allison","Alex","Susan","Karen"]){let v=voices.find(x=>x.name.includes(p));if(v)return v}
+ return voices.find(v=>v.lang==="en-US")||voices[0]||null;
+}
+function speak(t,refocus=true){
+ if(!("speechSynthesis" in window)){alert("Speech is not supported in this browser.");if(refocus)focusAnswer();return}
+ speechSynthesis.cancel();
+ let u=new SpeechSynthesisUtterance(t);u.lang="en-US";u.rate=parseFloat($("rate").value)||.72;u.pitch=1;
+ let v=pickVoice();if(v)u.voice=v;
+ if(refocus){
+   u.onend=focusAnswer;
+   u.onerror=focusAnswer;
+ }
+ speechSynthesis.speak(u);
+}
+$("testVoice").onclick=()=>speak("This is the spelling practice voice. Please spell the word example.",false);
+
+$("file").addEventListener("change",e=>{
+ let f=e.target.files[0];if(!f)return;let r=new FileReader();
+ r.onload=()=>{
+   let lines=String(r.result||"").split(/\r?\n/),out=[];
+   for(let line of lines){
+     let val=f.name.toLowerCase().endsWith(".csv")?(line.split(",").find(x=>x.trim())||""):line;
+     val=val.trim().replace(/^["']|["']$/g,"");
+     if(val)out.push(val);
+   }
+   if(out.length && /^(word|words|spelling word)$/i.test(out[0]))out.shift();
+   out=[...new Set(out)].slice(0,500);
+   $("words").value=out.join("\n");updateCount();save();
+   $("setupMsg").textContent="Uploaded "+out.length+" words from "+f.name+".";
+ };
+ r.readAsText(f);
+});
+
+function enc(a){
+ let b="",bytes=new TextEncoder().encode(JSON.stringify(a));bytes.forEach(x=>b+=String.fromCharCode(x));
+ return btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function dec(v){
+ try{let s=v.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";
+ let bin=atob(s),bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+ return JSON.parse(new TextDecoder().decode(bytes))}catch(e){return[]}
+}
+$("share").onclick=async()=>{
+ let w=words();if(!w.length)return;
+ let u=new URL(location.href);u.search="";u.searchParams.set("list",enc(w));
+ if(navigator.share){try{await navigator.share({title:"Spelling Practice",url:u.toString()});return}catch(e){}}
+ $("shareMsg").textContent=u.toString();
+};
+
+function shuffle(a){a=[...a];for(let x=a.length-1;x>0;x--){let j=Math.floor(Math.random()*(x+1));[a[x],a[j]]=[a[j],a[x]]}return a}
+function current(){return session[i]||""}
+function start(list=null){
+ original=list?[...list]:words();if(!original.length){$("setupMsg").textContent="Enter words first.";return}
+ save();session=$("order").value==="shuffle"?shuffle(original):[...original];i=0;correct=0;missed=[];waiting=false;
+ $("setup").classList.add("hidden");$("results").classList.add("hidden");$("practice").classList.remove("hidden");show();
+}
+function show(){
+ $("answer").value="";$("feedback").textContent="";$("next").classList.add("hidden");waiting=false;
+ $("counter").textContent="Word "+(i+1)+" of "+session.length;
+ focusAnswer();
+ setTimeout(()=>speak(current(),true),250);
+}
+function submit(skipped=false){
+ if(waiting)return;let a=$("answer").value.trim().toLowerCase(),w=current().toLowerCase(),ok=!skipped&&a===w;
+ if(!skipped&&!a){$("feedback").textContent="Type your answer first.";focusAnswer();return}
+ if(ok)correct++;else if(!missed.includes(current()))missed.push(current());
+ if($("mode").value==="practice"){
+   $("feedback").textContent=ok?"✅ Correct!":(skipped?"Skipped. ":"Not quite. ")+"The word is “"+current()+"”.";
+   if(!ok)speak(current(),false);waiting=true;$("next").classList.remove("hidden");
+ }else advance();
+}
+function advance(){i++;i>=session.length?finish():show()}
+function finish(){
+ $("practice").classList.add("hidden");$("results").classList.remove("hidden");
+ let p=Math.round(correct/session.length*100);$("score").innerHTML="<strong>"+correct+" of "+session.length+" correct</strong> — "+p+"%";
+ $("missed").textContent=missed.length?"Words to practice: "+missed.join(", "):"Perfect score!";
+ $("retry").classList.toggle("hidden",!missed.length);
+}
+$("start").onclick=()=>start();$("save").onclick=save;
+$("hear").onclick=()=>{speak(current(),true);focusAnswer()};
+$("hearPrompt").onclick=()=>{speak("The spelling word is "+current()+". Again, "+current()+".",true);focusAnswer()};
+$("check").onclick=()=>submit(false);$("skip").onclick=()=>submit(true);
+$("restart").onclick=()=>{
+  if(rec){try{rec.abort()}catch(e){}}
+  if("speechSynthesis" in window) speechSynthesis.cancel();
+  i=0;correct=0;missed=[];waiting=false;
+  $("feedback").textContent="";
+  $("next").classList.add("hidden");
+  show();
+};
+$("next").onclick=()=>{advance();focusAnswer()};
+$("retry").onclick=()=>start([...missed]);$("again").onclick=()=>start([...original]);
+$("edit").onclick=()=>{$("results").classList.add("hidden");$("setup").classList.remove("hidden")};
+$("answer").addEventListener("keydown",e=>{
+ if(e.key==="Enter"){
+   e.preventDefault();
+   if(waiting){advance();focusAnswer()}else submit(false);
+ }
+});
+
+/* Voice Spell: optional only, typing remains primary */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null;
+const map={a:"a",ay:"a",b:"b",bee:"b",c:"c",see:"c",sea:"c",d:"d",dee:"d",e:"e",ee:"e",f:"f",eff:"f",g:"g",gee:"g",h:"h",aitch:"h",i:"i",eye:"i",j:"j",jay:"j",k:"k",kay:"k",l:"l",el:"l",m:"m",em:"m",n:"n",en:"n",o:"o",oh:"o",p:"p",pea:"p",q:"q",cue:"q",r:"r",are:"r",s:"s",ess:"s",t:"t",tee:"t",tea:"t",u:"u",you:"u",v:"v",vee:"v",w:"w",x:"x",ex:"x",y:"y",why:"y",z:"z",zee:"z",zed:"z"};
+function letters(t){
+ t=t.toLowerCase().replace(/[^a-z\s-]/g," ").replace(/-/g," ").replace(/\s+/g," ").trim();
+ if(!t)return "";
+ if(!t.includes(" "))return t;
+ let out="";for(let tok of t.split(" ")){out+=map[tok]||((tok.length===1)?tok:"")}return out;
+}
+if(SR){
+ rec=new SR();rec.lang="en-US";rec.interimResults=false;rec.maxAlternatives=3;
+ rec.onstart=()=>{$("mic").textContent="🎤 Listening…"};
+ rec.onend=()=>{$("mic").textContent="🎤 Voice Spell";focusAnswer()};
+ rec.onerror=e=>{$("micHelp").textContent="Voice Spell did not capture the letters. You can type instead.";focusAnswer()};
+ rec.onresult=e=>{
+   let best="";
+   for(let k=0;k<e.results[0].length;k++){let x=letters(e.results[0][k].transcript);if(x.length>best.length)best=x}
+   if(best){$("answer").value=best;$("micHelp").textContent="I heard: "+best.toUpperCase()+". Tap Check when ready."}
+   focusAnswer();
+ };
+}else{
+ $("mic").disabled=true;
+ $("mic").textContent="🎤 Voice Spell unavailable";
+ $("micHelp").textContent="Voice Spell is not supported in this browser. Typing is ready automatically.";
+}
+$("mic").onclick=()=>{if(rec)try{rec.start()}catch(e){focusAnswer()}};
+
+window.addEventListener("load",()=>{
+ let q=new URLSearchParams(location.search).get("list");
+ if(q){let w=dec(q);if(Array.isArray(w)&&w.length){$("words").value=w.join("\n");localStorage.setItem("spellingV5",JSON.stringify(w))}}
+ else{try{let w=JSON.parse(localStorage.getItem("spellingV5")||"[]");if(w.length)$("words").value=w.join("\n")}catch(e){}}
+ let r=localStorage.getItem("rateV5");if(r)$("rate").value=r;updateCount();
+});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
+</script>
+</body>
+</html>
